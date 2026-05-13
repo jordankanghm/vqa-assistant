@@ -9,13 +9,18 @@ USER_SERVICE_URL = "http://localhost:8003"
 @pytest.fixture
 def mock_lifespan(monkeypatch):
     async def noop_lifespan(app):
-         # Startup: nothing
-        yield 
-        # Shutdown: nothing
-    
+        yield
+
     monkeypatch.setattr('inference_service.main.lifespan', noop_lifespan)
-    
+
     return app
+
+@pytest.fixture
+def mock_app_client():
+    """Replace app.state.client with a mock AsyncClient"""
+    mock_client = AsyncMock()
+    app.state.client = mock_client
+    yield mock_client
 
 @pytest.fixture
 def client(mock_lifespan):
@@ -36,7 +41,7 @@ def mock_jwt_auth():
 
 class TestUnauthInference:
     @patch("inference_service.main.rag", new_callable=AsyncMock)
-    def test_unauth_inference_valid(self, mock_rag, client):
+    def test_unauth_inference_valid(self, mock_rag, mock_app_client, client):
         mock_response = AsyncMock()
         mock_response.content = "Valid conversation."
         mock_rag.return_value = mock_response
@@ -134,9 +139,8 @@ class TestUnauthInference:
         assert response.status_code == 422
 
 class TestAuthInference:
-    @patch("inference_service.main.client", new_callable=AsyncMock)
     @patch("inference_service.main.rag", new_callable=AsyncMock)
-    def test_auth_inference_valid(self, mock_rag, mock_client, mock_jwt_auth, client):
+    def test_auth_inference_valid(self, mock_rag, mock_app_client, mock_jwt_auth, client):
         mock_rag_resp = AsyncMock()
         mock_rag_resp.content = "Valid conversation."
         mock_rag.return_value = mock_rag_resp
@@ -150,12 +154,12 @@ class TestAuthInference:
         }
         mock_history_resp.raise_for_status.return_value = None
         mock_history_resp.headers = {}
-        mock_client.get.return_value = mock_history_resp
+        mock_app_client.get.return_value = mock_history_resp
 
         mock_save_message_resp = MagicMock()
         mock_save_message_resp.status_code = 200
-        mock_save_message_resp.raise_for_status.return_value = None  # Sync mock
-        mock_client.post.return_value = mock_save_message_resp
+        mock_save_message_resp.raise_for_status.return_value = None
+        mock_app_client.post.return_value = mock_save_message_resp
 
         payload = {
             "user_query": {"role": "user", "content": [{"type": "text", "text": "Describe this image."}]},
@@ -169,13 +173,13 @@ class TestAuthInference:
         data = response.json()
         assert "answer" in data
         assert data["answer"] == "Valid conversation."
-        
+
         mock_rag.assert_called_once()
-        mock_client.get.assert_called_once_with(
+        mock_app_client.get.assert_called_once_with(
             f"{USER_SERVICE_URL}/chat/123/456",
             headers=ANY
         )
-        assert mock_client.post.call_count == 2
+        assert mock_app_client.post.call_count == 2
 
     @pytest.mark.parametrize("invalid_payload", [
         {"messages": [{"role": "user"}]},  # Missing content

@@ -20,6 +20,13 @@ def client(mock_lifespan):
     """Use mocked lifespan client"""
     return TestClient(mock_lifespan)
 
+@pytest.fixture
+def mock_app_client():
+    """Replace app.state.client with a mock AsyncClient"""
+    mock_app_client = AsyncMock()
+    app.state.client = mock_app_client
+    yield mock_app_client
+
 @pytest.fixture()
 def mock_jwt_auth():
     """Bypass HTTPBearer for all tests."""
@@ -33,14 +40,13 @@ def mock_jwt_auth():
     app.dependency_overrides.pop(security, None)
 
 class TestUnauthInference:
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_unauth_inference_with_valid_alternating(self, mock_client, client):
-        # Configure mock_client
+    def test_unauth_inference_with_valid_alternating(self, client, mock_app_client):
+        # Configure mock_app_client
         mock_response = AsyncMock()
         mock_response.status_code = 200
         mock_response.aread.return_value = b'{"answer": "Valid conversation."}'
         mock_response.headers = {}
-        mock_client.post.return_value = mock_response
+        mock_app_client.post.return_value = mock_response
 
         valid_alternating_messages = [
             {"role": "user", "content": [{"type": "text", "text": "Hello"}, {"type": "image_url", "image_url": {"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/dd/Gfp-wisconsin-madison-the-nature-boardwalk.jpg/2560px-Gfp-wisconsin-madison-the-nature-boardwalk.jpg"}}]},
@@ -132,13 +138,12 @@ class TestUnauthInference:
         assert response.status_code == 422
 
 class TestAuthInference:
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_auth_inference_valid(self, mock_client, mock_jwt_auth, client):
+    def test_auth_inference_valid(self, mock_app_client, mock_jwt_auth, client):
         mock_response = AsyncMock()
         mock_response.status_code = 200
         mock_response.aread.return_value = b'{"answer": "Valid conversation."}'
         mock_response.headers = {}
-        mock_client.post.return_value = mock_response
+        mock_app_client.post.return_value = mock_response
 
         payload = {
             "user_query": {
@@ -254,10 +259,9 @@ class TestChats:
 
         return mock_resp
 
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_get_user_chats_success(self, mock_client, client, mock_chats_response, mock_jwt_auth):
+    def test_get_user_chats_success(self, mock_app_client, client, mock_chats_response, mock_jwt_auth):
         """Test successful chats retrieval."""
-        mock_client.get.return_value = mock_chats_response
+        mock_app_client.get.return_value = mock_chats_response
         
         response = client.get("/chats/123")
         
@@ -265,8 +269,7 @@ class TestChats:
         assert "chats" in response.json()
         assert isinstance(response.json()["chats"], list)
 
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_get_user_chats_user_service_error(self, mock_client, client, mock_jwt_auth):
+    def test_get_user_chats_user_service_error(self, mock_app_client, client, mock_jwt_auth):
         mock_error_resp = AsyncMock()
         mock_error_resp.status_code = 500
         mock_error_resp.aread.return_value = b'{"error": "DB down"}'
@@ -274,12 +277,12 @@ class TestChats:
         mock_error_resp.headers.keys.return_value = []
         mock_error_resp.headers.items.return_value = []
 
-        mock_client.get.return_value = mock_error_resp
+        mock_app_client.get.return_value = mock_error_resp
         
         response = client.get("/chats/123")
         
         assert response.status_code == 500
-        mock_client.get.assert_called_once()
+        mock_app_client.get.assert_called_once()
 
     def test_get_user_chats_missing_auth(self, client):
         """Test 401 when no/invalid JWT."""
@@ -297,9 +300,8 @@ class TestRegister:
         
         return mock_response
     
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_register_success(self, mock_client, mock_register_response, client):
-        mock_client.post.return_value = mock_register_response
+    def test_register_success(self, mock_app_client, mock_register_response, client):
+        mock_app_client.post.return_value = mock_register_response
         
         payload = {
             "username": "testuser",
@@ -311,7 +313,7 @@ class TestRegister:
         
         assert response.status_code == 200
         assert response.json() == {"msg": "User registered successfully"}
-        mock_client.post.assert_called_once_with(
+        mock_app_client.post.assert_called_once_with(
             "http://localhost:8003/register",
             json=payload
         )
@@ -336,9 +338,8 @@ class TestLogin:
 
         return mock_resp
 
-    @patch("gateway.main.client", new_callable=AsyncMock)
-    def test_login_success(self, mock_client, mock_login_response, client):
-        mock_client.post.return_value = mock_login_response
+    def test_login_success(self, mock_app_client, mock_login_response, client):
+        mock_app_client.post.return_value = mock_login_response
         
         response = client.post("/auth/login", json={
             "username": "testuser",
@@ -349,7 +350,7 @@ class TestLogin:
         data = response.json()
         assert data["access_token"] == "mock_jwt_token_123"
         assert data["token_type"] == "bearer"
-        mock_client.post.assert_called_once_with(
+        mock_app_client.post.assert_called_once_with(
             "http://localhost:8003/login",
             json={"username": "testuser", "password": "correctpass"}
         )

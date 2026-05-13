@@ -1,17 +1,18 @@
 # Use official Python image
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 # Set working directory inside the container
 WORKDIR /app
 
 # Copy only the requirements first (for caching)
-COPY requirements.txt .
+COPY gateway/requirements.txt .
 
 # Install dependencies
 RUN pip install --default-timeout=300 --retries=10 -r requirements.txt
 
-# Copy the rest of the service code
-COPY . .
+# Copy shared models and service code
+COPY shared/ ./shared/
+COPY gateway/ .
 
 # Expose port for this service
 EXPOSE 8000
