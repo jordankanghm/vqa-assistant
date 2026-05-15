@@ -195,12 +195,12 @@ class TestGateway:
     def test_auth_inference_no_token(self, auth_setup):
         payload = {
             "user_query": {"role": "user", "content": [{"type": "text", "text": "test"}]},
-            "user_id": TEST_USER,
-            "chat_id": "chat123"
+            "user_id": 1,
+            "chat_id": 1
         }
-        
+
         response = requests.post(f"{GATEWAY_URL}/auth-inference", json=payload, timeout=10)
-        
+
         assert response.status_code == 401
         assert response.json()["detail"] == "Not authenticated"
 
@@ -403,12 +403,12 @@ class TestInference:
     def test_auth_inference_no_token(self, auth_setup):
         payload = {
             "user_query": {"role": "user", "content": [{"type": "text", "text": "test"}]},
-            "user_id": TEST_USER,
-            "chat_id": "chat123"
+            "user_id": 1,
+            "chat_id": 1
         }
-        
+
         response = requests.post(f"{INFERENCE_SERVICE_URL}/auth-inference", json=payload, timeout=10)
-        
+
         assert response.status_code == 401
         assert response.json()["detail"] == "Not authenticated"
 

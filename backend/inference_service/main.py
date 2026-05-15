@@ -1,23 +1,23 @@
 # Run using: uvicorn inference_service.main:app --reload --port 8001
-import base64
 import httpx
 import os
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, field_validator, HttpUrl, model_validator
-from typing import List, Union
+from pydantic import BaseModel, Field, model_validator
+from shared.models import ChatMessage, ContentItem, InferenceResponse, TextContent
+from typing import List
 
-client, llm = None, None
+llm = None
 security = HTTPBearer()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
-    global client, llm
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
+    global llm
+    app.state.client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
 
     # Instantiate LLM
     openai_api_key = os.environ.get("OPENAI_API_KEY")
@@ -26,8 +26,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    await client.aclose()
-    print("HTTP client closed")
+    await app.state.client.aclose()
 
 system_msg = "You are a helpful visual question answering assistant."
 
@@ -42,81 +41,6 @@ USER_SERVICE_URL = os.getenv(
     "USER_SERVICE_URL",
     "http://localhost:8003"
 )
-
-class TextContent(BaseModel):
-    type: str
-    text: str
-
-    @field_validator("type")
-    def type_must_be_text(cls, v):
-        if v != "text":
-            raise ValueError('type must be "text"')
-        
-        return v
-
-class ImageUrlInner(BaseModel):
-    url: HttpUrl
-
-class ImageUrlContent(BaseModel):
-    type: str
-    image_url: ImageUrlInner
-
-    @field_validator("type")
-    def must_be_image_url(cls, v):
-        if v != "image_url":
-            raise ValueError('type must be "image_url"')
-        
-        return v
-
-class ImageBase64Inner(BaseModel):
-    base64: str
-    @field_validator("base64")
-    def must_be_valid_base64_image(cls, v):
-        if not v.startswith("data:image/"):
-            raise ValueError("base64_str must start with 'data:image/' prefix")
-        try:
-            # Separate metadata and base64 data parts
-            header, base64_data = v.split(",", 1)
-
-        except ValueError:
-            raise ValueError("base64_str must contain a comma separating header and data")
-
-        # Verify mime type part e.g., data:image/png;base64
-        if not header.endswith(";base64"):
-            raise ValueError("base64_str header must end with ';base64'")
-
-        # Validate base64 encoding correctness by decoding
-        try:
-            base64.b64decode(base64_data, validate=True)
-
-        except Exception:
-            raise ValueError("base64_str contains invalid base64 encoded data")
-        
-        return v
-
-class ImageBase64Content(BaseModel):
-    type: str
-    image_base64: ImageBase64Inner
-
-    @field_validator("type")
-    def must_be_base64_image(cls, v):
-        if v != "image_base64":
-            raise ValueError('type must be "image_base64"')
-        
-        return v
-
-ContentItem = Union[TextContent, ImageUrlContent, ImageBase64Content]
-
-class ChatMessage(BaseModel):
-    role: str
-    content: List[ContentItem]
-
-    @model_validator(mode="after")
-    def check_content_not_empty(cls, model):
-        if not model.content or len(model.content) == 0:
-            raise ValueError("content must have at least one item")
-        
-        return model
 
 class UnauthInferenceRequest(BaseModel):
     messages: List[ChatMessage]
@@ -143,8 +67,8 @@ class UnauthInferenceRequest(BaseModel):
 
 class AuthInferenceRequest(BaseModel):
     user_query: ChatMessage
-    user_id: int
-    chat_id: int
+    user_id: int = Field(..., gt=0)
+    chat_id: int = Field(..., gt=0)
 
     @model_validator(mode="after")
     def validate_user_query(cls, model):
@@ -152,9 +76,6 @@ class AuthInferenceRequest(BaseModel):
             raise ValueError("user_query must have role 'user'")
         
         return model
-    
-class InferenceResponse(BaseModel):
-    answer: str
 
 # Helper function to convert ChatMessage to LangChain HumanMessage
 def convert_messages_to_langchain(messages: List[ChatMessage]):
@@ -211,7 +132,9 @@ async def rag(user_text, messages):
     return response
 
 @app.post("/unauth-inference", response_model=InferenceResponse)
-async def unauth_inference(req: UnauthInferenceRequest):
+async def unauth_inference(req: UnauthInferenceRequest, request: Request):
+    client: httpx.AsyncClient = request.app.state.client
+
     # Extract user query from latest message
     user_query = ""
     for content in req.messages[-1].content:
@@ -229,8 +152,11 @@ async def unauth_inference(req: UnauthInferenceRequest):
 @app.post("/auth-inference", response_model=InferenceResponse)
 async def auth_inference(
     req: AuthInferenceRequest,
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security)
     ):
+    client: httpx.AsyncClient = request.app.state.client
+
     messages = [req.user_query]
 
     headers = {

@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import jwt
 from passlib.context import CryptContext
-from pydantic import BaseModel, EmailStr, Field, field_validator, HttpUrl, model_validator
-from typing import List, Optional, Union
+from pydantic import BaseModel, EmailStr, Field
+from shared.models import ChatMessage
+from typing import Optional
 
 security = HTTPBearer()
 
@@ -71,85 +72,6 @@ class Token(BaseModel):
 
 class DeleteUserRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
-
-class TextContent(BaseModel):
-    type: str
-    text: str
-
-    @field_validator("type")
-    def type_must_be_text(cls, v):
-        if v != "text":
-            raise ValueError('type must be "text"')
-        
-        return v
-
-class ImageUrlInner(BaseModel):
-    url: HttpUrl
-
-class ImageUrlContent(BaseModel):
-    type: str
-    image_url: ImageUrlInner
-
-    @field_validator("type")
-    def must_be_image_url(cls, v):
-        if v != "image_url":
-            raise ValueError('type must be "image_url"')
-        
-        return v
-
-class ImageBase64Inner(BaseModel):
-    base64: str
-    @field_validator("base64")
-    def must_be_valid_base64_image(cls, v):
-        if not v.startswith("data:image/"):
-            raise ValueError("base64_str must start with 'data:image/' prefix")
-        try:
-            # Separate metadata and base64 data parts
-            header, base64_data = v.split(",", 1)
-
-        except ValueError:
-            raise ValueError("base64_str must contain a comma separating header and data")
-
-        # Verify mime type part e.g., data:image/png;base64
-        if not header.endswith(";base64"):
-            raise ValueError("base64_str header must end with ';base64'")
-
-        # Validate base64 encoding correctness by decoding
-        try:
-            base64.b64decode(base64_data, validate=True)
-
-        except Exception:
-            raise ValueError("base64_str contains invalid base64 encoded data")
-        
-        return v
-
-class ImageBase64Content(BaseModel):
-    type: str
-    image_base64: ImageBase64Inner
-
-    @field_validator("type")
-    def must_be_base64_image(cls, v):
-        if v != "image_base64":
-            raise ValueError('type must be "image_base64"')
-        
-        return v
-
-ContentItem = Union[TextContent, ImageUrlContent, ImageBase64Content]
-
-class ChatMessage(BaseModel):
-    role: str
-    content: List[ContentItem]
-
-    @model_validator(mode="after")
-    def check_content_not_empty(cls, model):
-        if not model.content or len(model.content) == 0:
-            raise ValueError("content must have at least one item")
-        
-        return model
-    
-class SaveMessageRequest(BaseModel):
-    role: str  # "user" or "assistant"
-    content: list  # List[ContentItem]
 
 async def init_db():
     try:

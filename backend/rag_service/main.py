@@ -107,7 +107,7 @@ def vector_search(query, top_k=3, min_similarity=0.5):
     return results
 
 class SearchRequest(BaseModel):
-    query: str
+    query: str = Field(..., min_length=1)
     top_k: Annotated[int, Field(gt=0, default=3)]
     min_similarity: Annotated[float, Field(gt=0.0, le=1.0, default=0.5)]
 
